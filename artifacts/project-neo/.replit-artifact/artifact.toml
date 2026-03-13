@@ -1,0 +1,27 @@
+kind = "mobile"
+previewPath = "/"
+title = "Project NEO"
+version = "1.0.0"
+id = "artifacts/project-neo"
+router = "expo-domain"
+
+[[integratedSkills]]
+name = "expo"
+version = "1.0.0"
+
+[[services]]
+ensurePreviewReachable = "/status"
+localPort = 19602
+name = "expo"
+paths = ["/"]
+
+[services.development]
+run = "pnpm --filter @workspace/project-neo run dev"
+
+[services.env]
+PORT = "19602"
+BASE_PATH = "/"
+
+[services.production]
+build = ["pnpm", "--filter", "@workspace/project-neo", "run", "build"]
+run = ["pnpm", "--filter", "@workspace/project-neo", "run", "serve"]

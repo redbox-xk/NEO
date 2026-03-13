@@ -1,0 +1,18 @@
+We are initiating development on Project Sentinel—a Jarvis-core executive agent designed to move beyond the "chatbot" era and into Action-Integrity Autonomy. Our goal is to build a 190-IQ digital twin that doesn't just assist with tasks but owns outcomes.
+The architecture will follow the Full-Stack Omega Ascent framework, focusing on three non-negotiable pillars:
+1. The Core Architecture (The Brain & Memory)
+• Reasoning Engine: We will utilize Gemini 3 / GPT-O1 (or a fine-tuned local Llama-4 70B for privacy) as the primary orchestrator.
+• Stateful Memory: Integration of the Letta/Mem0 framework is required. We need a "Self-Editing Memory" system that manages short-term episodic logs and long-term semantic context (user preferences, social subtext, and values).
+• Privacy (Integrity Enforcement): All personal metadata must be stored in a TEE (Trusted Execution Environment). User data never leaves the device unencrypted.
+2. The Action Layer (The Hands)
+• Cross-App Orchestration: We are moving beyond APIs. We will implement a Computer Use / UI-TARS layer that allows Sentinel to navigate third-party UIs directly.
+• Protocol: Use Model Context Protocol (MCP) as our universal connector for local files, calendars, and secure webhooks.
+• Outcome Integration: Sentinel should not "remind" the user of a conflict; it should propose a pre-solved resolution (e.g., "Meeting rescheduled and coffee ordered").
+3. Immediate Development Roadmap
+• Phase I (Perception): Build the "Silent Shadow" module. The agent must ingest screen state and biometric data (HRV/Sleep) to understand the user’s "Flow State."
+• Phase II (Action): Implement the "Zero-UI" haptic feedback loop. We want the user to communicate with Sentinel via bone-conduction or ambient haptics, reducing screen time.
+• Phase III (Autonomy): Deploy the "Executive Sentry" for email triage and predictive logistics (travel/purchasing).
+4. Technical Stack Requirements
+• Backend: Rust/Python (high-concurrency for parallel agent execution).
+• Inference: Local-first deployment via Ollama/vLLM for low-latency response.
+• Frontend: Minimalist "HUD" overlay (AR-ready) and Voice Synthesis (ElevenLabs v3/OpenAI Realtime).

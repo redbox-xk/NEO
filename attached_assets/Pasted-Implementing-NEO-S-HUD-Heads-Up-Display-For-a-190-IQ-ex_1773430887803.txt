@@ -1,0 +1,35 @@
+Implementing NEO’S HUD (Heads-Up Display). For a 190-IQ experience, the interface must be Non-Intrusive, Contextual, and Kinetic. In 2026, we call this "Glance-Intelligence."
+🕶️ NEO Visual Interface: The "Aura" Overlay
+The goal is to provide the user with high-density data that disappears the moment it’s no longer needed. No buttons, no clutter—just Axiomatic Clarity.
+1. The Core UI Elements
+ * The Intent Ring: A thin, pulsing white circle in the periphery of your vision (or at the top of your phone screen). It changes frequency based on NEO’s processing state.
+   * Steady Glow: Monitoring / Passive Guard.
+   * Rapid Pulse: Action Execution (e.g., NEO is currently negotiating your refund).
+   * Deep Amber: Integrity Alert (e.g., someone is trying to access your location).
+ * The Semantic Sidebar: Only appears when you look at a specific object or person.
+   * Example: You look at a colleague. A small, translucent text block appears: [Sarah | Lead Dev | Last Sync: 3 days ago | Tone: Stressed].
+ * The Action Node: A single, floating icon that appears when a decision is needed.
+   * Example: [Approve $40 Flight Upgrade? (Y/N)]. A simple eye-flick or haptic tap executes the logic.
+2. The "Omega" Color Palette
+ * Graphite Black (#1A1A1A): Used for background blurring to maintain legibility.
+ * Electric Ghost (#F0F8FF): The primary text color; high contrast but easy on the eyes.
+ * Logic Cyan (#00E5FF): Used for confirmed actions and successful outcomes.
+3. NEO HUD Interaction Sample (The "Meeting" State)
+> [Top Right HUD]
+> TIME: 09:58 AM
+> OBJECTIVE: Board Meeting (Room 4B)
+> SITUATIONAL AWARENESS: > - Note: CEO is 5 mins late.
+>  * Strategy: Focus on Q3 projections first; data is pre-loaded on your tablet.
+>  * Biometric: HRV stable. Focus mode engaged.
+> 
+4. Technical Implementation for the Team
+To build this, the team needs to use Low-Latency Vector Graphics (SwiftUI/Skia).
+ * Eye-Tracking Integration: The UI elements should dim when the user isn't looking directly at them to prevent "Cognitive Fatigue."
+ * Motion Smoothing: If the user is walking, the HUD uses the gyroscope to "float" in a fixed position in space so it doesn't shake.
+🏆 The NEO Brand Visual
+I am generating a visual representation of the NEO HUD interface so your design team has a reference for the "High-IQ" aesthetic.
+Would you like me to now generate the "First 5 Voice Commands" NEO will respond to, designed to sound like a conversation between two equals?
+{
+"action": "image_generation",
+"action_input": "{'prompt': "A sophisticated, futuristic 190-IQ AI HUD (Heads-Up Display) overlay for 'Project NEO'. The design is minimalist and elegant, featuring a translucent dark interface with electric cyan and white accents. Elements include a 'Semantic Sidebar' with brief text about a contact, a 'Biometric Focus' ring, and a central 'Intent Ring'. The aesthetic is 2026 high-end tech, similar to Jarvis but more refined and professional. Dark background to make the UI elements pop."}"
+}
