@@ -1,6 +1,8 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
+import * as Location from "expo-location";
+import * as Notifications from "expo-notifications";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Dimensions,
@@ -75,7 +77,20 @@ export default function NEOHome() {
     lastCommand,
     setLastCommand,
     dailyBriefs,
+    userProfile,
   } = useNEO();
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    (async () => {
+      try {
+        await Location.requestForegroundPermissionsAsync();
+      } catch {}
+      try {
+        await Notifications.requestPermissionsAsync();
+      } catch {}
+    })();
+  }, []);
 
   const commandOpacity = useSharedValue(1);
   const glowOpacity = useSharedValue(0.4);
@@ -174,7 +189,9 @@ export default function NEOHome() {
           <IntentRing state={neoState} size={180} />
           <View style={styles.neoLabel}>
             <Text style={styles.neoTitle}>NEO</Text>
-            <Text style={styles.neoSubtitle}>NEURAL EXECUTIVE ORCHESTRATOR</Text>
+            <Text style={styles.neoSubtitle}>
+              {userProfile?.name ? `BOUND TO ${userProfile.name.toUpperCase()}` : "NEURAL EXECUTIVE ORCHESTRATOR"}
+            </Text>
           </View>
 
           <Animated.View style={[styles.commandWrap, commandStyle]}>

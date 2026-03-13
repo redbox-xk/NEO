@@ -1,12 +1,14 @@
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  FlatList,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import Animated, {
@@ -18,218 +20,453 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AlertItem } from "@/components/AlertItem";
 import { NEO } from "@/constants/colors";
+import { streamNEOChat } from "@/lib/api";
+import { analyzeEmotion, emotionToColor, type EmotionResult } from "@/lib/emotion";
+import { neoSpeak, neoStop } from "@/lib/speech";
+import {
+  appendEmotionEntry,
+  loadChatHistory,
+  saveChatHistory,
+  type ChatMessage,
+} from "@/lib/storage";
 import { useNEO } from "@/context/NEOContext";
 
-const VOICE_COMMANDS = [
-  { q: "What's on my schedule today?", a: "You have 3 events. Board meeting at 10AM, lunch window at noon, and a client call at 3PM. I've pre-loaded Q3 data for the board meeting." },
-  { q: "Triage my emails.", a: "Done. 42 emails processed. 39 archived as noise. 3 flagged: Marcus Webb (urgent), Q4 budget approval, and a vendor contract — I've drafted replies based on your Tuesday logic." },
-  { q: "Activate stealth mode.", a: "Stealth Mode engaged. All non-emergency pings held until 16:30. Deep-work playlist is active. You're in the zone." },
-  { q: "What's my focus score?", a: "HRV is 58 — optimal range. Focus score at 87%. Flow state detected. Recommend no context-switching for the next 90 minutes." },
-  { q: "Who's trying to track me?", a: "NEO-SHIELD intercepted 3 location requests in the last hour. LinkedIn, HotelApp, and AdNetwork-7. All obfuscated to city-level. Real coordinates protected." },
+type DisplayMsg = {
+  id: string;
+  role: "neo" | "user";
+  content: string;
+  isStreaming?: boolean;
+  emotion?: EmotionResult;
+};
+
+let msgCounter = 0;
+function uid(): string {
+  msgCounter++;
+  return `chat-${Date.now()}-${msgCounter}`;
+}
+
+const QUICK_PROMPTS = [
+  "What should I focus on right now?",
+  "Analyze my current situation.",
+  "What's the highest-leverage action I can take today?",
+  "Give me a mental model for this challenge.",
 ];
 
-type VoiceMsg = {
-  id: string;
-  isNeo: boolean;
-  text: string;
-};
+function TypingIndicator() {
+  const d1 = useSharedValue(0.3);
+  const d2 = useSharedValue(0.3);
+  const d3 = useSharedValue(0.3);
+
+  useEffect(() => {
+    const animate = (sv: typeof d1, delay: number) => {
+      sv.value = withDelay(
+        delay,
+        withRepeat(
+          withSequence(withTiming(1, { duration: 380 }), withTiming(0.3, { duration: 380 })),
+          -1,
+          false
+        )
+      );
+    };
+    animate(d1, 0);
+    animate(d2, 126);
+    animate(d3, 252);
+  }, []);
+
+  const s1 = useAnimatedStyle(() => ({ opacity: d1.value }));
+  const s2 = useAnimatedStyle(() => ({ opacity: d2.value }));
+  const s3 = useAnimatedStyle(() => ({ opacity: d3.value }));
+
+  return (
+    <View style={styles.typingRow}>
+      <Animated.View style={[styles.typingDot, s1]} />
+      <Animated.View style={[styles.typingDot, s2]} />
+      <Animated.View style={[styles.typingDot, s3]} />
+    </View>
+  );
+}
 
 export default function IntelligenceScreen() {
   const insets = useSafeAreaInsets();
-  const { alerts, markAlertRead, clearAlert, neoState, setNeoState, setLastCommand } = useNEO();
-  const [messages, setMessages] = useState<VoiceMsg[]>([
-    { id: "0", isNeo: true, text: "Good morning. I've handled it. Speak freely." },
-  ]);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const topPad = Platform.OS === "web" ? 67 : insets.top;
+  const { neoState, setNeoState, setLastCommand, userProfile } = useNEO();
+  const [messages, setMessages] = useState<DisplayMsg[]>([]);
+  const [inputText, setInputText] = useState("");
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [showTyping, setShowTyping] = useState(false);
+  const [currentEmotion, setCurrentEmotion] = useState<EmotionResult>({ label: "neutral", score: 0.5, valence: "neutral", arousal: "low" });
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const inputRef = useRef<TextInput>(null);
+  const flatListRef = useRef<FlatList>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const initializedRef = useRef(false);
+
+  const topPad = Platform.OS === "web" ? 60 : insets.top;
   const bottomPad = Platform.OS === "web" ? 34 : insets.bottom;
 
-  const typingDot1 = useSharedValue(0.3);
-  const typingDot2 = useSharedValue(0.3);
-  const typingDot3 = useSharedValue(0.3);
-
   useEffect(() => {
-    if (isProcessing) {
-      typingDot1.value = withRepeat(
-        withSequence(
-          withTiming(1, { duration: 400 }),
-          withTiming(0.3, { duration: 400 })
-        ), -1, false
+    if (initializedRef.current) return;
+    initializedRef.current = true;
+
+    loadChatHistory().then((saved) => {
+      if (saved.length > 0) {
+        setMessages(
+          saved.map((m) => ({
+            id: uid(),
+            role: m.role === "assistant" ? "neo" : "user",
+            content: m.content,
+          }))
+        );
+      } else {
+        const greeting = userProfile?.name
+          ? `Ready, ${userProfile.name}. What needs to be handled?`
+          : "Ready. What needs to be handled?";
+        setMessages([{ id: uid(), role: "neo", content: greeting }]);
+        setTimeout(() => neoSpeak(greeting), 400);
+      }
+    });
+  }, [userProfile]);
+
+  const handleSend = useCallback(
+    async (text?: string) => {
+      const msg = (text ?? inputText).trim();
+      if (!msg || isStreaming) return;
+
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      setInputText("");
+      inputRef.current?.focus();
+
+      const emotion = analyzeEmotion(msg);
+      setCurrentEmotion(emotion);
+
+      appendEmotionEntry({
+        timestamp: new Date().toISOString(),
+        emotion: emotion.label,
+        score: emotion.score,
+        text: msg,
+      });
+
+      const userMsgId = uid();
+      setMessages((prev) => [
+        ...prev,
+        { id: userMsgId, role: "user", content: msg, emotion },
+      ]);
+      setShowTyping(true);
+      setIsStreaming(true);
+      setNeoState("processing");
+
+      const neoMsgId = uid();
+      let fullContent = "";
+      let assistantAdded = false;
+
+      abortRef.current = new AbortController();
+
+      try {
+        const apiMessages = messages
+          .slice(-20)
+          .map((m) => ({ role: m.role === "neo" ? ("assistant" as const) : ("user" as const), content: m.content }));
+        apiMessages.push({ role: "user", content: msg });
+
+        const profileMap: Record<string, string> = userProfile
+          ? {
+              name: userProfile.name,
+              role: userProfile.role,
+              work: userProfile.workDescription,
+              routine: userProfile.dailyRoutine,
+              goal: userProfile.currentGoal,
+              stressLevel: userProfile.stressLevel,
+              communicationStyle: userProfile.communicationStyle,
+            }
+          : {};
+
+        await streamNEOChat(
+          apiMessages,
+          profileMap,
+          emotion.label,
+          (chunk) => {
+            fullContent += chunk;
+            setShowTyping(false);
+
+            if (!assistantAdded) {
+              setMessages((prev) => [
+                ...prev,
+                { id: neoMsgId, role: "neo", content: fullContent, isStreaming: true },
+              ]);
+              assistantAdded = true;
+            } else {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === neoMsgId ? { ...m, content: fullContent } : m
+                )
+              );
+            }
+          },
+          abortRef.current.signal
+        );
+
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === neoMsgId ? { ...m, isStreaming: false } : m
+          )
+        );
+
+        setLastCommand(fullContent.split(".")[0] + ".");
+        setNeoState("passive");
+
+        if (fullContent) {
+          setIsSpeaking(true);
+          await neoStop();
+          await neoSpeak(fullContent);
+          setIsSpeaking(false);
+        }
+
+        const allMsgs: ChatMessage[] = [
+          ...messages.map((m) => ({
+            id: m.id,
+            role: m.role === "neo" ? ("assistant" as const) : ("user" as const),
+            content: m.content,
+            timestamp: new Date().toISOString(),
+          })),
+          { id: userMsgId, role: "user" as const, content: msg, timestamp: new Date().toISOString(), emotion: emotion.label },
+          { id: neoMsgId, role: "assistant" as const, content: fullContent, timestamp: new Date().toISOString() },
+        ];
+        saveChatHistory(allMsgs);
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        setShowTyping(false);
+        if (!assistantAdded) {
+          setMessages((prev) => [
+            ...prev,
+            { id: neoMsgId, role: "neo", content: "Signal lost. Try again.", isStreaming: false },
+          ]);
+        }
+        setNeoState("alert");
+        setTimeout(() => setNeoState("passive"), 2000);
+      } finally {
+        setIsStreaming(false);
+        setShowTyping(false);
+      }
+    },
+    [inputText, isStreaming, messages, userProfile, setNeoState, setLastCommand]
+  );
+
+  const handleStop = useCallback(async () => {
+    abortRef.current?.abort();
+    await neoStop();
+    setIsSpeaking(false);
+    setIsStreaming(false);
+    setShowTyping(false);
+    setNeoState("passive");
+  }, [setNeoState]);
+
+  const handleClearHistory = useCallback(async () => {
+    await saveChatHistory([]);
+    const greeting = userProfile?.name
+      ? `Clean slate, ${userProfile.name}. Go.`
+      : "Clean slate. Go.";
+    setMessages([{ id: uid(), role: "neo", content: greeting }]);
+    neoSpeak(greeting);
+  }, [userProfile]);
+
+  const renderMessage = useCallback(
+    ({ item }: { item: DisplayMsg }) => {
+      const isNeo = item.role === "neo";
+      return (
+        <View style={[styles.bubble, isNeo ? styles.neoBubble : styles.userBubble]}>
+          {isNeo && <Text style={styles.neoBubbleSender}>NEO</Text>}
+          {!isNeo && item.emotion && (
+            <View style={styles.emotionTag}>
+              <View style={[styles.emotionDot, { backgroundColor: emotionToColor(item.emotion) }]} />
+              <Text style={[styles.emotionLabel, { color: emotionToColor(item.emotion) }]}>
+                {item.emotion.label.toUpperCase()}
+              </Text>
+            </View>
+          )}
+          <Text style={[styles.bubbleText, isNeo && styles.neoBubbleText]}>
+            {item.content}
+            {item.isStreaming && <Text style={styles.cursor}>|</Text>}
+          </Text>
+        </View>
       );
-      typingDot2.value = withDelay(133, withRepeat(
-        withSequence(
-          withTiming(1, { duration: 400 }),
-          withTiming(0.3, { duration: 400 })
-        ), -1, false
-      ));
-      typingDot3.value = withDelay(266, withRepeat(
-        withSequence(
-          withTiming(1, { duration: 400 }),
-          withTiming(0.3, { duration: 400 })
-        ), -1, false
-      ));
-    }
-  }, [isProcessing]);
+    },
+    []
+  );
 
-  const dot1Style = useAnimatedStyle(() => ({ opacity: typingDot1.value }));
-  const dot2Style = useAnimatedStyle(() => ({ opacity: typingDot2.value }));
-  const dot3Style = useAnimatedStyle(() => ({ opacity: typingDot3.value }));
-
-  const handleCommand = (cmd: typeof VOICE_COMMANDS[0]) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const userMsg: VoiceMsg = {
-      id: Date.now().toString() + "u",
-      isNeo: false,
-      text: cmd.q,
-    };
-    setMessages((prev) => [...prev, userMsg]);
-    setIsProcessing(true);
-    setNeoState("processing");
-
-    setTimeout(() => {
-      setIsProcessing(false);
-      setNeoState("passive");
-      const neoMsg: VoiceMsg = {
-        id: Date.now().toString() + "n",
-        isNeo: true,
-        text: cmd.a,
-      };
-      setMessages((prev) => [...prev, neoMsg]);
-      setLastCommand(cmd.a.split(".")[0] + ".");
-    }, 1800);
-  };
+  const emotionColor = emotionToColor(currentEmotion);
 
   return (
     <View style={styles.screen}>
-      <ScrollView
-        contentContainerStyle={[
-          styles.content,
-          { paddingTop: topPad + 20, paddingBottom: bottomPad + 120 },
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.pageHeader}>
-          <Text style={styles.pageTitle}>INTELLIGENCE</Text>
-          <Text style={styles.pageSubtitle}>Voice Interface & Alerts</Text>
-        </View>
-
-        <View style={styles.chatSection}>
-          <Text style={styles.sectionLabel}>VOICE COMMANDS</Text>
-          <View style={styles.messages}>
-            {messages.map((msg) => (
-              <View
-                key={msg.id}
-                style={[
-                  styles.bubble,
-                  msg.isNeo ? styles.neoBubble : styles.userBubble,
-                ]}
-              >
-                {msg.isNeo && (
-                  <Text style={styles.bubbleSender}>NEO</Text>
-                )}
-                <Text style={[styles.bubbleText, msg.isNeo && styles.neoBubbleText]}>
-                  {msg.text}
-                </Text>
-              </View>
-            ))}
-
-            {isProcessing && (
-              <View style={[styles.bubble, styles.neoBubble]}>
-                <Text style={styles.bubbleSender}>NEO</Text>
-                <View style={styles.typingIndicator}>
-                  <Animated.View style={[styles.typingDot, dot1Style]} />
-                  <Animated.View style={[styles.typingDot, dot2Style]} />
-                  <Animated.View style={[styles.typingDot, dot3Style]} />
-                </View>
-              </View>
-            )}
+      <View style={[styles.header, { paddingTop: topPad + 12 }]}>
+        <View style={styles.headerRow}>
+          <View>
+            <Text style={styles.headerTitle}>INTELLIGENCE</Text>
+            <Text style={styles.headerSub}>Neural Interface</Text>
           </View>
-
-          <View style={styles.commandsList}>
-            <Text style={styles.commandsLabel}>SUGGESTED COMMANDS</Text>
-            {VOICE_COMMANDS.slice(0, 3).map((cmd) => (
-              <Pressable
-                key={cmd.q}
-                style={({ pressed }) => [styles.commandChip, pressed && styles.pressed]}
-                onPress={() => handleCommand(cmd)}
-                disabled={isProcessing}
-              >
-                <Feather name="mic" size={11} color={NEO.cyan} />
-                <Text style={styles.commandChipText}>{cmd.q}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
-        <View style={styles.alertsSection}>
-          <View style={styles.alertsHeader}>
-            <Text style={styles.sectionLabel}>SYSTEM ALERTS</Text>
-            {alerts.filter(a => !a.read).length > 0 && (
-              <View style={styles.unreadBadge}>
-                <Text style={styles.unreadBadgeText}>{alerts.filter(a => !a.read).length}</Text>
-              </View>
-            )}
-          </View>
-
-          {alerts.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Feather name="check-circle" size={28} color={NEO.whiteDim} />
-              <Text style={styles.emptyText}>No alerts. All clear.</Text>
+          <View style={styles.headerRight}>
+            <View style={[styles.emotionPill, { borderColor: emotionColor }]}>
+              <View style={[styles.emotionPillDot, { backgroundColor: emotionColor }]} />
+              <Text style={[styles.emotionPillText, { color: emotionColor }]}>
+                {currentEmotion.label.toUpperCase()}
+              </Text>
             </View>
-          ) : (
-            <View style={styles.alertsList}>
-              {alerts.map((alert) => (
-                <AlertItem
-                  key={alert.id}
-                  alert={alert}
-                  onPress={() => markAlertRead(alert.id)}
-                  onDismiss={() => clearAlert(alert.id)}
-                />
+            {isSpeaking && (
+              <View style={styles.speakingBadge}>
+                <Feather name="volume-2" size={10} color={NEO.cyan} />
+              </View>
+            )}
+            <Pressable onPress={handleClearHistory} style={styles.clearBtn}>
+              <Feather name="trash-2" size={14} color={NEO.whiteDim} />
+            </Pressable>
+          </View>
+        </View>
+      </View>
+
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={0}
+      >
+        <FlatList
+          ref={flatListRef}
+          data={messages}
+          keyExtractor={(item) => item.id}
+          renderItem={renderMessage}
+          contentContainerStyle={styles.messagesList}
+          onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          ListFooterComponent={
+            showTyping ? (
+              <View style={[styles.bubble, styles.neoBubble]}>
+                <Text style={styles.neoBubbleSender}>NEO</Text>
+                <TypingIndicator />
+              </View>
+            ) : null
+          }
+        />
+
+        <View style={[styles.inputContainer, { paddingBottom: bottomPad + 8 }]}>
+          {!isStreaming && messages.length <= 2 && (
+            <View style={styles.quickPrompts}>
+              {QUICK_PROMPTS.slice(0, 2).map((p) => (
+                <Pressable
+                  key={p}
+                  style={({ pressed }) => [styles.quickChip, pressed && styles.pressed]}
+                  onPress={() => handleSend(p)}
+                >
+                  <Text style={styles.quickChipText}>{p}</Text>
+                </Pressable>
               ))}
             </View>
           )}
+
+          <View style={styles.inputRow}>
+            <TextInput
+              ref={inputRef}
+              style={styles.input}
+              value={inputText}
+              onChangeText={setInputText}
+              placeholder={isStreaming ? "NEO is processing..." : "Ask NEO anything..."}
+              placeholderTextColor={NEO.whiteTertiary}
+              multiline
+              blurOnSubmit={false}
+              editable={!isStreaming}
+              returnKeyType="send"
+              onSubmitEditing={() => handleSend()}
+            />
+            {isStreaming ? (
+              <Pressable style={styles.stopBtn} onPress={handleStop}>
+                <Feather name="square" size={16} color={NEO.white} />
+              </Pressable>
+            ) : (
+              <Pressable
+                style={[styles.sendBtn, !inputText.trim() && styles.sendBtnDisabled]}
+                onPress={() => handleSend()}
+                disabled={!inputText.trim()}
+              >
+                <Feather name="arrow-up" size={18} color={inputText.trim() ? "#000" : NEO.whiteDim} />
+              </Pressable>
+            )}
+          </View>
         </View>
-      </ScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: NEO.black },
-  content: { paddingHorizontal: 20, gap: 24 },
-  pageHeader: { gap: 4 },
-  pageTitle: {
+  flex: { flex: 1 },
+  header: {
+    paddingHorizontal: 20,
+    paddingBottom: 14,
+    borderBottomWidth: 0.5,
+    borderBottomColor: NEO.graphiteBorder,
+  },
+  headerRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  headerTitle: {
     fontFamily: "Inter_700Bold",
-    fontSize: 28,
+    fontSize: 22,
     color: NEO.white,
-    letterSpacing: 4,
+    letterSpacing: 3,
   },
-  pageSubtitle: {
+  headerSub: {
     fontFamily: "Inter_500Medium",
-    fontSize: 10,
+    fontSize: 9,
     color: NEO.whiteTertiary,
-    letterSpacing: 1.5,
+    letterSpacing: 2,
+    marginTop: 2,
   },
-  chatSection: { gap: 12 },
-  sectionLabel: {
-    fontFamily: "Inter_600SemiBold",
-    fontSize: 8,
-    color: NEO.whiteTertiary,
-    letterSpacing: 2.5,
-  },
-  messages: {
-    backgroundColor: NEO.graphiteSurface,
-    borderRadius: 14,
-    borderWidth: 0.5,
-    borderColor: NEO.graphiteBorder,
-    padding: 14,
+  headerRight: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
   },
+  emotionPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderWidth: 0.5,
+    borderRadius: 20,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  emotionPillDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  emotionPillText: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 7,
+    letterSpacing: 1.5,
+  },
+  speakingBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: NEO.cyanGhost,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  clearBtn: {
+    width: 30,
+    height: 30,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  messagesList: {
+    padding: 16,
+    gap: 12,
+    paddingBottom: 8,
+  },
   bubble: {
-    borderRadius: 10,
-    padding: 12,
+    borderRadius: 12,
+    padding: 13,
     gap: 4,
     maxWidth: "88%",
   },
@@ -242,26 +479,47 @@ const styles = StyleSheet.create({
   userBubble: {
     backgroundColor: NEO.graphiteElevated,
     alignSelf: "flex-end",
+    borderWidth: 0.5,
+    borderColor: NEO.graphiteBorder,
   },
-  bubbleSender: {
+  neoBubbleSender: {
     fontFamily: "Inter_700Bold",
     fontSize: 7,
     color: NEO.cyan,
-    letterSpacing: 2,
+    letterSpacing: 2.5,
+  },
+  emotionTag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginBottom: 2,
+  },
+  emotionDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  emotionLabel: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 7,
+    letterSpacing: 1.5,
   },
   bubbleText: {
     fontFamily: "Inter_400Regular",
-    fontSize: 12.5,
+    fontSize: 13.5,
     color: NEO.whiteSecondary,
-    lineHeight: 18,
+    lineHeight: 20,
   },
   neoBubbleText: {
     color: NEO.white,
   },
-  typingIndicator: {
+  cursor: {
+    color: NEO.cyan,
+  },
+  typingRow: {
     flexDirection: "row",
     gap: 4,
-    paddingVertical: 2,
+    paddingVertical: 3,
   },
   typingDot: {
     width: 6,
@@ -269,60 +527,68 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     backgroundColor: NEO.cyan,
   },
-  commandsList: { gap: 8 },
-  commandsLabel: {
-    fontFamily: "Inter_500Medium",
-    fontSize: 7.5,
-    color: NEO.whiteDim,
-    letterSpacing: 2,
-  },
-  commandChip: {
-    flexDirection: "row",
-    alignItems: "center",
+  inputContainer: {
+    borderTopWidth: 0.5,
+    borderTopColor: NEO.graphiteBorder,
+    backgroundColor: NEO.black,
     gap: 8,
+    paddingTop: 10,
+    paddingHorizontal: 16,
+  },
+  quickPrompts: {
+    flexDirection: "row",
+    gap: 8,
+    flexWrap: "wrap",
+  },
+  quickChip: {
     backgroundColor: NEO.graphiteSurface,
-    borderRadius: 10,
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderWidth: 0.5,
+    borderColor: NEO.graphiteBorder,
+  },
+  quickChipText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 11,
+    color: NEO.whiteSecondary,
+  },
+  pressed: { opacity: 0.7 },
+  inputRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: 10,
+  },
+  input: {
+    flex: 1,
+    backgroundColor: NEO.graphiteSurface,
+    borderRadius: 12,
+    borderWidth: 0.5,
+    borderColor: NEO.graphiteBorder,
     paddingHorizontal: 14,
     paddingVertical: 11,
-    borderWidth: 0.5,
-    borderColor: NEO.graphiteBorder,
+    color: NEO.white,
+    fontFamily: "Inter_400Regular",
+    fontSize: 14,
+    maxHeight: 120,
   },
-  commandChipText: {
-    fontFamily: "Inter_500Medium",
-    fontSize: 12,
-    color: NEO.whiteSecondary,
-    flex: 1,
-  },
-  pressed: { opacity: 0.75 },
-  alertsSection: { gap: 12 },
-  alertsHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
-  unreadBadge: {
-    backgroundColor: NEO.amber,
-    borderRadius: 8,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    minWidth: 18,
-    alignItems: "center",
-  },
-  unreadBadgeText: {
-    fontFamily: "Inter_700Bold",
-    fontSize: 8,
-    color: "#000",
-  },
-  emptyState: {
+  sendBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: NEO.cyan,
     alignItems: "center",
     justifyContent: "center",
-    gap: 10,
-    paddingVertical: 32,
-    backgroundColor: NEO.graphiteSurface,
-    borderRadius: 14,
-    borderWidth: 0.5,
-    borderColor: NEO.graphiteBorder,
   },
-  emptyText: {
-    fontFamily: "Inter_400Regular",
-    fontSize: 13,
-    color: NEO.whiteTertiary,
+  sendBtnDisabled: {
+    backgroundColor: NEO.graphiteElevated,
   },
-  alertsList: { gap: 8 },
+  stopBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: "#FF4757",
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });

@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, {
   createContext,
   useCallback,
@@ -7,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { loadUserProfile, type UserProfile } from "@/lib/storage";
 
 export type NEOState =
   | "passive"
@@ -72,6 +72,7 @@ type NEOContextType = {
   lastCommand: string;
   setLastCommand: (cmd: string) => void;
   dailyBriefs: DailyBrief[];
+  userProfile: UserProfile | null;
 };
 
 const NEOContext = createContext<NEOContextType | null>(null);
@@ -101,6 +102,11 @@ const DAILY_BRIEFS: DailyBrief[] = [
 export function NEOProvider({ children }: { children: React.ReactNode }) {
   const [neoState, setNeoState] = useState<NEOState>("passive");
   const [biometric, setBiometric] = useState<BiometricData>(INITIAL_BIOMETRIC);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+
+  useEffect(() => {
+    loadUserProfile().then((p) => setUserProfile(p));
+  }, []);
   const [activeContact, setActiveContact] = useState<Contact | null>(null);
   const [pendingAction, setPendingAction] = useState<ActionNode | null>(null);
   const [stealthMode, setStealthMode] = useState(false);
@@ -188,6 +194,7 @@ export function NEOProvider({ children }: { children: React.ReactNode }) {
         lastCommand,
         setLastCommand,
         dailyBriefs: DAILY_BRIEFS,
+        userProfile,
       }}
     >
       {children}
